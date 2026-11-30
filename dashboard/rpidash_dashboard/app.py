@@ -93,8 +93,6 @@ def create_app(cfg: DashboardConfig, client: AgentClient | None = None,
             down_s = max(0, int((datetime.now(timezone.utc) - datetime.fromisoformat(last["at"])).total_seconds()))
             uptime = (live or {}).get("uptime_s")
             cause = "reboot" if isinstance(uptime, (int, float)) and uptime < down_s + 120 else "network"
-            if cause == "reboot" and (live or {}).get("reset_reason") == "watchdog":
-                cause = "watchdog"  # a Pico that hung and reset itself
             events.add(pi.id, "online", down_s=down_s, cause=cause)
     log = logging.getLogger("rpidash_dashboard")
 
@@ -207,11 +205,6 @@ def create_app(cfg: DashboardConfig, client: AgentClient | None = None,
                     and link["signal_dbm"] <= cfg.warn_wifi_dbm:
                 warnings.append("wifi_weak")
             warnings += [w for w in live.get("storage_warnings") or [] if isinstance(w, str)]
-            app_state = (live.get("app") or {}).get("state")  # a Pico's application on core 1
-            if app_state in ("crashed", "stuck"):
-                warnings.append(f"app_{app_state}")
-            if live.get("reset_reason") == "watchdog":
-                warnings.append("watchdog_reset")
         track_status(pi, status, live)
         return {"id": pi.id, "hostname": pi.hostname, "host": pi.host, "status": status, "live": live,
                 "spec": pi.spec, "last_seen": pi.last_seen, "warnings": warnings}
@@ -345,8 +338,7 @@ def create_app(cfg: DashboardConfig, client: AgentClient | None = None,
 
         rows = [{"id": p.id, "hostname": p.hostname, "model": (p.spec or {}).get("model"),
                  "root_size": (p.spec or {}).get("root_size"),
-                 "results": known(bench.results(p.id))} for p in registry.all()
-                if (p.spec or {}).get("kind") != "mcu"]  # a Pico (microcontroller) can't run them
+                 "results": known(bench.results(p.id))} for p in registry.all()]
         return {"rows": rows, "running": running}
 
     @app.get("/api/now")
@@ -429,13 +421,6 @@ def create_app(cfg: DashboardConfig, client: AgentClient | None = None,
     async def restart_agent(pi_id: str):
         pi = await verified_pi(pi_id)
         return await agent_call(agents.restart_agent(pi.host, pi.port))
-
-    @app.post("/api/pis/{pi_id}/app/restart")
-    async def restart_app(pi_id: str):
-        async def go():
-            pi = await verified_pi(pi_id)
-            return await agent_call(agents.restart_app(pi.host, pi.port))
-        return await logged(pi_id, "app restart", go)
 
     @app.post("/api/actions")
     async def bulk_action(body: BulkAction):

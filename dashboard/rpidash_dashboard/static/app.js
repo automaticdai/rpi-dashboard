@@ -68,11 +68,6 @@ function heat(t) {
 
 const memPct = (s) => (s && s.mem_total ? (s.mem_used / s.mem_total) * 100 : null);
 
-// A Raspberry Pi Pico (microcontroller): no OS, so no CPU %, network counters, fan, services,
-// processes, storage health, benchmarks, stress or shutdown. Its RAM is the MicroPython heap.
-const isMcu = (spec) => (spec || {}).kind === "mcu";
-const NOT_ON_PICO = "not available on a Pico";
-const wifiText = (dbm) => (typeof dbm === "number" ? `Wi-Fi ${dbm} dBm` : "Wi-Fi");
 const level = (v) => (v == null ? "" : v >= 90 ? "crit" : v >= 75 ? "high" : "");
 
 // Pi RAM is sold in power-of-two sizes; the kernel reports a bit less (e.g. 7.6 GiB on an 8 GB board).
@@ -86,10 +81,9 @@ function ramSize(n) {
   return mib >= 1024 ? `${mib / 1024} GB` : `${mib} MB`;
 }
 
-// RAM to show as the total: a Pi's sold size, or a Pico's heap as it is (not rounded up to 1 MB).
+// RAM to show as the total: the Pi's sold size.
 function ramTotal(spec, s) {
-  const n = spec.ram_total || (s && s.mem_total);
-  return isMcu(spec) ? n || null : ramBytes(n);
+  return ramBytes(spec.ram_total || (s && s.mem_total));
 }
 
 // "2.1 of 8 GB": both numbers in the total's unit.
@@ -121,7 +115,6 @@ function modelShort(model) {
   let m = model.replace(/^Raspberry /, "").replace(/ Rev [\d.]+$/, "");
   m = m.replace(/^Pi Compute Module (\d+)(.*)$/, "CM$1$2").replace(/^(CM\d+) Plus$/, "$1+");
   m = m.replace(/^Pi 5 Model B$/, "Pi 5");                        // the Pi 5 only comes as a B
-  m = m.replace(/^Pi Pico/, "Pico");                              // "Raspberry Pi Pico 2 W" -> "Pico 2 W"
   m = m.replace(/ Model ([AB]) Plus$/, "$1+").replace(/ Model ([AB])$/, "$1");
   return m;
 }
@@ -139,7 +132,7 @@ function hardwareLine(spec, s) {
   const parts = [];
   if (spec.os) parts.push(osShort(spec.os));
   if (spec.cores) parts.push(`${spec.cores} core${spec.cores === 1 ? "" : "s"}`);
-  const ram = isMcu(spec) ? spec.ram_total && bytes(spec.ram_total) : ramSize(spec.ram_total || (s && s.mem_total));
+  const ram = ramSize(spec.ram_total || (s && s.mem_total));
   if (ram) parts.push(`${ram} RAM`);
   if (spec.root_size) parts.push(`${bytes(spec.root_size)} ${storageKind(spec)}`);
   return parts.join(", ");
@@ -147,13 +140,10 @@ function hardwareLine(spec, s) {
 
 const WARN_TEXT = { hot: "Running hot", disk: "Disk nearly full", mem: "RAM nearly full", throttled: "Throttled or under-voltage",
                     agent_outdated: "Agent out of date", wifi_weak: "Weak Wi-Fi", storage_readonly: "Disk read-only",
-                    storage_errors: "Disk errors", storage_worn: "Disk wearing out",
-                    app_crashed: "App crashed", app_stuck: "App not responding",
-                    watchdog_reset: "Reset itself after a hang" };
+                    storage_errors: "Disk errors", storage_worn: "Disk wearing out" };
 const WARN_SHORT = { hot: "Hot", disk: "Disk", mem: "RAM", throttled: "Throttled", agent_outdated: "Old agent",
-                     wifi_weak: "Weak Wi-Fi", storage_readonly: "Read-only", storage_errors: "Disk errors", storage_worn: "Worn",
-                     app_crashed: "App crashed", app_stuck: "App stuck", watchdog_reset: "Hang reset" };
-const WARN_LEVEL = (w) => (["hot", "throttled", "storage_readonly", "storage_errors", "app_crashed", "app_stuck"].includes(w) ? "bad" : "warn");
+                     wifi_weak: "Weak Wi-Fi", storage_readonly: "Read-only", storage_errors: "Disk errors", storage_worn: "Worn" };
+const WARN_LEVEL = (w) => (["hot", "throttled", "storage_readonly", "storage_errors"].includes(w) ? "bad" : "warn");
 const STATUS_TEXT = { online: "Online", offline: "Offline", auth_failed: "Token rejected" };
 
 // ---------- overview ----------
@@ -173,10 +163,7 @@ function card(p) {
   const h = s && heat(s.temp_c);
   if (h) el.style.setProperty("--heat", h);
   let body;
-  if (s && isMcu(spec)) {
-    body = `<div class="bars">${s.cpu_pct != null ? bar("CPU", s.cpu_pct) : ""}${bar("RAM", memPct(s), usedOf(s.mem_used, ramTotal(spec, s)))}${bar("Flash", s.disk_pct, usedOf(spec.root_size && (s.disk_pct / 100) * spec.root_size, spec.root_size))}</div>
-      <div class="meta"><span>${wifiText(s.wifi_dbm)}</span><span>up ${duration(p.live.uptime_s)}</span></div>`;
-  } else if (s) {
+  if (s) {
     body = `<div class="bars">${bar("CPU", s.cpu_pct)}${bar("RAM", memPct(s), usedOf(s.mem_used, ramTotal(spec, s)))}${bar("Disk", s.disk_pct, usedOf(spec.root_size && (s.disk_pct / 100) * spec.root_size, spec.root_size))}</div>
       <div class="meta"><span>↓ ${rate(s.net_rx_bps)}</span><span>↑ ${rate(s.net_tx_bps)}</span><span>up ${duration(p.live.uptime_s)}</span>${typeof s.power_w === "number" ? `<span title="${POWER_NOTE}">${watts(s.power_w)}</span>` : ""}</div>`;
   } else {
@@ -282,10 +269,10 @@ function listRow(p) {
     <span class="cell name"><span class="dot ${p.status}"></span><a class="stretch" href="/pi/${encodeURIComponent(p.id)}" draggable="false">${esc(p.hostname)}</a>
       <span class="sub">${esc(spec.model || p.host)}<br>${esc(hardwareLine(spec, s))}</span></span>
     <span class="cell temp num">${s ? temp(s.temp_c) : "–"}</span>
-    ${s && s.cpu_pct != null ? usage("CPU", s.cpu_pct, "") : `<span class="cell"></span>`}
+    ${s ? usage("CPU", s.cpu_pct, "") : `<span class="cell"></span>`}
     ${s ? usage("RAM", memPct(s), usedOf(s.mem_used, ramTotal(spec, s))) : `<span class="cell"></span>`}
-    ${s ? usage(isMcu(spec) ? "Flash" : "Disk", s.disk_pct, usedOf(spec.root_size && (s.disk_pct / 100) * spec.root_size, spec.root_size)) : `<span class="cell"></span>`}
-    <span class="cell net">${!s ? "" : isMcu(spec) ? esc(wifiText(s.wifi_dbm)) : `↓ ${rate(s.net_rx_bps)}<br>↑ ${rate(s.net_tx_bps)}`}</span>
+    ${s ? usage("Disk", s.disk_pct, usedOf(spec.root_size && (s.disk_pct / 100) * spec.root_size, spec.root_size)) : `<span class="cell"></span>`}
+    <span class="cell net">${s ? `↓ ${rate(s.net_rx_bps)}<br>↑ ${rate(s.net_tx_bps)}` : ""}</span>
     <span class="cell uptime">${s ? duration(p.live.uptime_s) : ""}</span>
     <span class="cell status">${status}</span>
     <button class="small remove" title="Remove from this dashboard">Remove</button>`;
@@ -320,7 +307,7 @@ const TABLE_COLS = [
   ["load", "Load", (p) => smp(p).load1, (p) => fixed(smp(p).load1, 2), true],
   ["ram", "RAM", (p) => smp(p).mem_used, (p) => {
     const total = ramTotal(p.spec || {}, smp(p));
-    return typeof smp(p).mem_used === "number" ? usedOf(smp(p).mem_used, total) : (total ? `<span class="of">${isMcu(p.spec) ? bytes(total) : ramSize(total)}</span>` : "–");
+    return typeof smp(p).mem_used === "number" ? usedOf(smp(p).mem_used, total) : (total ? `<span class="of">${ramSize(total)}</span>` : "–");
   }, true],
   ["rampct", "RAM %", (p) => memPct(smp(p)), (p) => fixed(memPct(smp(p)), 0), true],
   ["disk", "Disk", (p) => diskUsed(p), (p) => {
@@ -328,8 +315,7 @@ const TABLE_COLS = [
     return diskUsed(p) != null ? usedOf(diskUsed(p), size) : (size ? `<span class="of">${bytes(size)}</span>` : "–");
   }, true],
   ["diskpct", "Disk %", (p) => smp(p).disk_pct, (p) => fixed(smp(p).disk_pct, 0), true],
-  ["net", "Network", (p) => smp(p).net_rx_bps, (p) => (!p.live ? "–" : isMcu(p.spec) ? esc(wifiText(smp(p).wifi_dbm))
-    : `↓ ${rate(smp(p).net_rx_bps)} ↑ ${rate(smp(p).net_tx_bps)}`), true],
+  ["net", "Network", (p) => smp(p).net_rx_bps, (p) => (!p.live ? "–" : `↓ ${rate(smp(p).net_rx_bps)} ↑ ${rate(smp(p).net_tx_bps)}`), true],
   ["power", "Power", (p) => smp(p).power_w, (p) => (typeof smp(p).power_w === "number" ? `<span title="${POWER_NOTE}">${watts(smp(p).power_w)}</span>` : "–"), true],
   ["fan", "Fan rpm", (p) => smp(p).fan_rpm, (p) => (typeof smp(p).fan_rpm === "number" ? String(smp(p).fan_rpm) : "–"), true],
   ["uptime", "Uptime", (p) => p.live && p.live.uptime_s, (p) => (p.live ? duration(p.live.uptime_s) : "–"), true],
@@ -581,7 +567,7 @@ function renderPeripherals(p) {
 
 const EVENT_TEXT = (e) => {
   if (e.kind === "offline") return e.status === "auth_failed" ? "Stopped accepting the token" : "Went offline";
-  if (e.kind === "online") return `Back online after ${duration(e.down_s)} (${e.cause === "reboot" ? "rebooted" : e.cause === "watchdog" ? "hung and reset itself" : "network dropout"})`;
+  if (e.kind === "online") return `Back online after ${duration(e.down_s)} (${e.cause === "reboot" ? "rebooted" : "network dropout"})`;
   if (e.kind === "action") return `${e.what[0].toUpperCase()}${e.what.slice(1)} from the dashboard${e.ok ? "" : ` failed: ${e.error || ""}`}`;
   return e.kind;
 };
@@ -614,12 +600,10 @@ function makeChart(id, datasets, opts = {}) {
   });
 }
 
-function initCharts(mcu = false) {
+function initCharts() {
   const accent = cssVar("--accent"), bad = cssVar("--bad"), ok = cssVar("--ok");
   charts.temp = makeChart("c-temp", [{ label: "°C", borderColor: bad }]);
-  charts.cpu = mcu
-    ? makeChart("c-cpu", [{ label: "Core 0", borderColor: accent }, { label: "Core 1", borderColor: ok }], { min: 0, max: 100 })
-    : makeChart("c-cpu", [{ label: "CPU", borderColor: accent }], { min: 0, max: 100 });
+  charts.cpu = makeChart("c-cpu", [{ label: "CPU", borderColor: accent }], { min: 0, max: 100 });
   charts.mem = makeChart("c-mem", [{ label: "RAM", borderColor: accent }], { min: 0, max: 100 });
   charts.disk = makeChart("c-disk", [{ label: "Disk", borderColor: accent }], { min: 0, max: 100 });
   charts.wifi = makeChart("c-wifi", [{ label: "dBm", borderColor: cssVar("--accent") }], { max: -20 });
@@ -641,12 +625,11 @@ async function loadHistory(id) {
   try { h = await api("GET", `/api/pis/${encodeURIComponent(id)}/history?range=${currentRange}`); }
   catch (e) { $("#since").textContent = `History unavailable: ${e.message}`; return; }
   const labels = h.ts.map((t) => timeLabel(t, currentRange));
-  // A Pico's history only has the series it measures; treat the rest as empty.
+  // Older agents may lack some series; treat them as empty.
   const set = (c, ...series) => { c.data.labels = labels; series.forEach((s, i) => (c.data.datasets[i].data = s || [])); c.update(); };
   const memTotal = h.mem_total || [];
   set(charts.temp, h.temp_c);
-  if (charts.cpu.data.datasets.length === 2) set(charts.cpu, h.cpu0_pct, h.cpu1_pct);
-  else set(charts.cpu, h.cpu_pct);
+  set(charts.cpu, h.cpu_pct);
   set(charts.mem, (h.mem_used || []).map((u, i) => (memTotal[i] ? (u / memTotal[i]) * 100 : null)));
   set(charts.disk, h.disk_pct);
   set(charts.net, h.net_rx_bps, h.net_tx_bps);
@@ -676,12 +659,7 @@ function renderLive(p) {
   dot.className = `dot ${p.status}`;
   dot.title = STATUS_TEXT[p.status];
   const s = p.live && p.live.sample;
-  const rows = s && isMcu(p.spec) ? [
-    ["Status", STATUS_TEXT[p.status]], ["Temperature", `${temp(s.temp_c)} (chip sensor, ±2°)`],
-    ...(s.cpu_pct != null ? [["CPU", coresText(s)]] : []),
-    ["RAM", `${bytes(s.mem_used)} of ${bytes(s.mem_total)} (MicroPython heap)`], ["Flash", pct(s.disk_pct)],
-    ["Link", linkText(p.live.link)], ["Uptime", duration(p.live.uptime_s)],
-  ] : s ? [
+  const rows = s ? [
     ["Status", STATUS_TEXT[p.status]], ["Temperature", temp(s.temp_c)], ["CPU", `${pct(s.cpu_pct)} (load ${fixed(s.load1, 2)})`],
     ["RAM", `${bytes(s.mem_used)} of ${bytes(s.mem_total)}`], ["Swap", bytes(s.swap_used)], ["Disk", pct(s.disk_pct)],
     ["Link", linkText(p.live.link)],
@@ -690,7 +668,6 @@ function renderLive(p) {
     ...(typeof s.power_w === "number" ? [["Board power", watts(s.power_w)]] : []),
     ["Throttling", typeof s.throttled !== "number" ? "Unknown" : s.throttled ? `Yes (0x${s.throttled.toString(16)})` : "None"],
   ] : [["Status", STATUS_TEXT[p.status]], ["Last seen", ago(p.last_seen)]];
-  renderApp(p);
   $("#live").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("") +
     (p.warnings.length ? `<dt>Warnings</dt><dd>${p.warnings.map((w) => WARN_TEXT[w] || esc(w)).join(", ")}</dd>` : "");
 
@@ -710,56 +687,17 @@ function renderLive(p) {
   $("#top tbody").innerHTML = top.map((t) => `<tr><td>${esc(t.name)} <span class="muted">${esc(t.pid)}</span></td><td class="num">${fixed(t.cpu_pct, 1)}%</td><td class="num">${fixed(t.mem_pct, 1)}%</td></tr>`).join("");
 }
 
-// A Pico: core 0 runs the agent, and the application (app.py) on core 0 or core 1.
-function coresText(s) {
-  const c = Array.isArray(s.cpu_cores) ? s.cpu_cores : [];
-  return c.length === 2 ? `${pct(s.cpu_pct)} (core 0: ${pct(c[0])}, core 1: ${pct(c[1])})` : pct(s.cpu_pct);
-}
-
-const APP_STATE = { starting: "Starting", running: "Running", crashed: "Crashed", stuck: "Not responding (stuck in setup() or step())",
-                    restarting: "Restarting", stopped: "Stopped" };
-
-function renderApp(p) {
-  const a = p.live && p.live.app;
-  const sec = $("#app").closest("section");
-  sec.hidden = !(a && typeof a === "object");
-  if (sec.hidden) return;
-  const core = a.core === 1 ? 1 : 0;
-  $("#app-title").textContent = `Application (core ${core}${core === 1 ? ", experimental" : ", with the agent"})`;
-  const bad = a.state === "crashed" || a.state === "stuck";
-  const rows = [
-    ["Name", a.name], ["State", APP_STATE[a.state] || a.state],
-    ["Running for", duration(a.uptime_s)],
-    ["Steps", `${typeof a.steps === "number" ? a.steps.toLocaleString() : "–"} (every ${a.period_ms} ms)`],
-    ["CPU", `${pct(a.cpu_pct)} of core ${core}`],
-    ["Restarts", a.restarts],
-    ...Object.entries(a.values && typeof a.values === "object" ? a.values : {}).map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : v]),
-  ];
-  $("#app").innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd${k === "State" && bad ? ' class="bad-text"' : ""}>${esc(v)}</dd>`).join("");
-  $("#app-error").hidden = !a.error;
-  $("#app-error").textContent = a.error || "";
-}
-
 function renderSpec(spec) {
   if (!spec) return;
   const ifaces = (spec.interfaces || []).map((i) => `${i.name}: ${i.ipv4 || "no IPv4"}${i.mac ? ` (${i.mac})` : ""}`).join("\n");
   const rows = [
     ["Model", spec.model], ["CPU", `${spec.cpu} (${spec.cores} cores)`], ["RAM", bytes(spec.ram_total)],
-    ["Storage", isMcu(spec) ? `${bytes(spec.root_size)} ${storageKind(spec)} (filesystem)` : `${bytes(spec.root_size)} ${storageKind(spec)} (${spec.root_device || "unknown device"})`],
-    ["OS", spec.os], isMcu(spec) ? ["Architecture", spec.arch] : ["Kernel", `${spec.kernel} (${spec.arch})`],
+    ["Storage", `${bytes(spec.root_size)} ${storageKind(spec)} (${spec.root_device || "unknown device"})`],
+    ["OS", spec.os], ["Kernel", `${spec.kernel} (${spec.arch})`],
     ["Serial", spec.serial], ["Network", ifaces], ["Booted", spec.boot_time ? new Date(spec.boot_time * 1000).toLocaleString() : ""],
     ["Agent", spec.agent_version],
   ];
   $("#spec tbody").innerHTML = rows.filter(([, v]) => v).map(([k, v]) => `<tr><th>${k}</th><td style="white-space:pre-line">${esc(v)}</td></tr>`).join("");
-}
-
-// Hide what a Pico can't fill: the panels, the Shut down button and the network and fan charts.
-function hideForMcu() {
-  for (const sel of ["#services", "#top", "#storage", "#peripherals"]) $(sel).closest("section").hidden = true;
-  $("#shutdown").hidden = true;
-  for (const sel of ["#c-net", "#c-fan"]) $(sel).closest("figure").hidden = true;
-  $("#c-cpu").closest("figure").querySelector("figcaption").textContent = "CPU % per core";
-  $("#c-disk").closest("figure").querySelector("figcaption").textContent = "Flash %";
 }
 
 // Info / History tabs. The choice lives in the URL hash so a reload or a shared link keeps it.
@@ -786,13 +724,9 @@ function initDetailTabs() {
 
 function detail(id, spec) {
   renderSpec(spec);
-  const mcu = isMcu(spec);
-  if (mcu) hideForMcu();
   const loadExtras = async () => {
-    if (!mcu) {
-      api("GET", `/api/pis/${encodeURIComponent(id)}/storage`).then(renderStorage).catch(() => {});
-      api("GET", `/api/pis/${encodeURIComponent(id)}/peripherals`).then(renderPeripherals).catch(() => {});
-    }
+    api("GET", `/api/pis/${encodeURIComponent(id)}/storage`).then(renderStorage).catch(() => {});
+    api("GET", `/api/pis/${encodeURIComponent(id)}/peripherals`).then(renderPeripherals).catch(() => {});
     api("GET", `/api/events?pi=${encodeURIComponent(id)}&days=30`).then((r) => {
       $("#pi-events tbody").innerHTML = eventRows(r.events.slice(0, 8), false, {});
       $("#no-events").hidden = r.events.length > 0;
@@ -800,17 +734,7 @@ function detail(id, spec) {
   };
   loadExtras();
   setInterval(loadExtras, 60000);
-  initCharts(mcu);
-  $("#app-restart").addEventListener("click", async (e) => {
-    const b = e.currentTarget;
-    const name = document.querySelector(".pi-title").textContent.trim();
-    if (!confirm(`Restart the application on ${name}? Its stop() and setup() run again; the agent keeps running.`)) return;
-    b.disabled = true;
-    try { await api("POST", `/api/pis/${encodeURIComponent(id)}/app/restart`); toast(`Restarting the application on ${name}`); }
-    catch (err) { toast(`App restart failed: ${err.message}`); }
-    b.disabled = false;
-    setTimeout(refresh, 1000);
-  });
+  initCharts();
   const refresh = async () => {
     try {
       const pis = await api("GET", "/api/pis");
@@ -927,11 +851,10 @@ function tickList(box, pis, name, stressStatus) {
   const prev = new Set([...box.querySelectorAll("input:checked")].map((i) => i.value));
   const first = box.children.length === 0;
   box.innerHTML = pis.map((p) => {
-    const usable = p.status === "online" && !isMcu(p.spec);
-    const on = first ? usable : prev.has(p.id) && !isMcu(p.spec); // a Pi that drops offline stays ticked
+    const usable = p.status === "online";
+    const on = first ? usable : prev.has(p.id); // a Pi that drops offline stays ticked
     const st = stressStatus && p.live && p.live.stress ? Object.entries(p.live.stress).filter(([, v]) => v).map(([k]) => esc(k)) : [];
     const extra = p.status !== "online" ? ` <span class="muted">(${STATUS_TEXT[p.status].toLowerCase()})</span>`
-      : isMcu(p.spec) ? ` <span class="muted">(${NOT_ON_PICO})</span>`
       : st.length ? ` <span class="chip warn">stress: ${st.join(", ")}</span>` : "";
     return `<label><input type="checkbox" name="${name}" value="${esc(p.id)}" ${on ? "checked" : ""} ${usable ? "" : "disabled"}> ${esc(p.hostname)}${extra}</label>`;
   }).join("");
